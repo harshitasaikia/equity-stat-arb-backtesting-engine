@@ -12,6 +12,7 @@ import pytest
 
 from src.indicators import (
     log_returns,
+    normalize_to_base,
     rolling_mean,
     rolling_std,
     rolling_zscore,
@@ -75,6 +76,15 @@ def test_trailing_return_hand_calculated(tiny):
 
 def test_trailing_return_lookback_1_equals_simple_returns(tiny):
     pd.testing.assert_series_equal(trailing_return(tiny, 1), simple_returns(tiny))
+
+
+def test_normalize_to_base(tiny):
+    n = normalize_to_base(tiny)
+    assert n.iloc[0] == 100.0
+    assert n.iloc[1] == pytest.approx(102.0)   # 100 * 102 / 100
+    assert n.iloc[2] == pytest.approx(96.9)
+    df = normalize_to_base(pd.DataFrame({"X": tiny, "Y": tiny * 5}), base=1.0)
+    pd.testing.assert_series_equal(df["X"], df["Y"], check_names=False)
 
 
 # ---------------------------------------------------------------- rolling statistics

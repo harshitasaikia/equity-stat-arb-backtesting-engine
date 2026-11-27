@@ -172,3 +172,12 @@ class BacktestConfig:
     def daily_borrow_rate(self) -> float:
         """Borrow fee charged per day on short notional: annual / days_per_year."""
         return self.borrow_fee_annual / self.trading_days_per_year
+
+
+# Tickers of the offline SYNTHETIC sample dataset (data/sample/), laid out
+# like the real configuration so the same pipeline runs on it. Not real data.
+SYNTHETIC_DATA_CONFIG = DataConfig(
+    candidate_pairs=(("SYN_COINT_A", "SYN_COINT_B"), ("SYN_INDEP_A", "SYN_INDEP_B")),
+    momentum_universe=("SYN_MOM1", "SYN_MOM2", "SYN_MOM3", "SYN_MOM4", "SYN_MOM5"),
+    benchmark="SYN_BENCH",
+)

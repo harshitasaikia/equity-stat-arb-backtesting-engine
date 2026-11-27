@@ -37,7 +37,7 @@ from config.settings import (
 )
 from src.backtester import BacktestResult, PairInput, backtest_pairs_portfolio, backtest_sleeves
 from src.cointegration import PairAnalysis, select_pairs
-from src.data_loader import DataDownloadError, load_prices
+from src.data_loader import DataDownloadError, load_prices, load_sample_prices
 from src.data_validation import DataValidationError, align_on_common_dates, price_panel
 from src.indicators import simple_returns
 from src.metrics import compute_metrics, daily_risk_free, in_out_sample_table
@@ -89,6 +89,15 @@ def load_market_data(data_cfg: DataConfig, use_cache: bool = True):
     aligned = align_on_common_dates(loaded.frames)
     dropped_alignment = {t: rows_before[t] - len(df) for t, df in aligned.items()}
     return price_panel(aligned, "Open"), price_panel(aligned, "Close"), loaded.dropped_dates, dropped_alignment
+
+
+def load_sample_market_data(data_cfg: DataConfig):
+    """Same output shape as load_market_data, but from the offline SYNTHETIC sample."""
+    frames = load_sample_prices(data_cfg.all_tickers())
+    rows_before = {t: len(df) for t, df in frames.items()}
+    aligned = align_on_common_dates(frames)
+    dropped_alignment = {t: rows_before[t] - len(df) for t, df in aligned.items()}
+    return price_panel(aligned, "Open"), price_panel(aligned, "Close"), {t: [] for t in frames}, dropped_alignment
 
 
 def _run_period(
@@ -174,6 +183,27 @@ def run_pipeline(
 
 
 # ---------------------------------------------------------------------------
+# Metric tables (shared by the CLI report and the dashboard)
+# ---------------------------------------------------------------------------
+
+def pairs_metrics_table(res: PipelineResults, rf_annual: float) -> pd.DataFrame:
+    """Pairs portfolio metrics: in-sample and out-of-sample columns."""
+    ins, oos = res.in_sample, res.out_of_sample
+    return in_out_sample_table(ins.pairs, oos.pairs, ins.spy_returns, oos.spy_returns, rf_annual)
+
+
+def momentum_metrics_table(res: PipelineResults, benchmark: str, rf_annual: float) -> pd.DataFrame:
+    """Momentum vs benchmark buy-and-hold, four columns (period x strategy)."""
+    ins, oos = res.in_sample, res.out_of_sample
+    mom = in_out_sample_table(ins.momentum, oos.momentum, ins.spy_returns, oos.spy_returns, rf_annual)
+    spy = in_out_sample_table(ins.spy, oos.spy, ins.spy_returns, oos.spy_returns, rf_annual)
+    combined = pd.concat({"Momentum": mom, benchmark: spy}, axis=1)
+    combined = combined.swaplevel(axis=1).sort_index(axis=1, level=0, sort_remaining=False)
+    combined.columns = [f"{a.split(' (')[0]} | {b}" for a, b in combined.columns]
+    return combined
+
+
+# ---------------------------------------------------------------------------
 # Report formatting
 # ---------------------------------------------------------------------------
 
@@ -197,11 +227,16 @@ def _fmt(metric: str, value) -> str:
     return f"{value:.2f}"
 
 
-def format_metrics_table(table: pd.DataFrame) -> str:
+def format_metrics_frame(table: pd.DataFrame) -> pd.DataFrame:
+    """Metrics table with every value formatted as display text (%, $, counts, ratios)."""
     formatted = table.copy().astype(object)
     for metric in table.index:
         formatted.loc[metric] = [_fmt(metric, v) for v in table.loc[metric]]
-    return formatted.to_string()
+    return formatted
+
+
+def format_metrics_table(table: pd.DataFrame) -> str:
+    return format_metrics_frame(table).to_string()
 
 
 def format_selection_table(selection: pd.DataFrame) -> str:
@@ -287,7 +322,7 @@ def build_report(res: PipelineResults, data_cfg: DataConfig, pairs_cfg: PairsCon
     add(f"  Benchmark: cash at the risk-free rate ({rf:.2%}/yr). Over the test period cash would return "
         f"{(1 + daily_risk_free(rf)) ** len(oos.pairs.daily) - 1:.2%}. Beta/correlation are vs "
         f"{data_cfg.benchmark}.")
-    add(format_metrics_table(in_out_sample_table(ins.pairs, oos.pairs, ins.spy_returns, oos.spy_returns, rf)))
+    add(format_metrics_table(pairs_metrics_table(res, rf)))
     add("  Only the OUT-OF-SAMPLE column is a genuine test; pairs and hedge ratios were fitted in-sample.")
     add("  Per pair, in-sample:")
     add(per_pair_summary(ins))
@@ -296,13 +331,7 @@ def build_report(res: PipelineResults, data_cfg: DataConfig, pairs_cfg: PairsCon
 
     add("")
     add(f"MOMENTUM (1/N sleeves over {', '.join(data_cfg.momentum_universe)}) vs {data_cfg.benchmark} BUY-AND-HOLD")
-    mom = in_out_sample_table(ins.momentum, oos.momentum, ins.spy_returns, oos.spy_returns, rf)
-    spy = in_out_sample_table(ins.spy, oos.spy, ins.spy_returns, oos.spy_returns, rf)
-    combined = pd.concat(
-        {"Momentum": mom, data_cfg.benchmark: spy}, axis=1
-    ).swaplevel(axis=1).sort_index(axis=1, level=0, sort_remaining=False)
-    combined.columns = [f"{a.split(' (')[0]} | {b}" for a, b in combined.columns]
-    add(format_metrics_table(combined))
+    add(format_metrics_table(momentum_metrics_table(res, data_cfg.benchmark, rf)))
     add("  Only the OUT-OF-SAMPLE columns are a genuine test. Note: the momentum universe was chosen with")
     add("  hindsight (selection bias), so even out-of-sample momentum results are optimistic.")
 

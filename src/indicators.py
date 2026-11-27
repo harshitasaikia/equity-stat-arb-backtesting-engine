@@ -116,6 +116,19 @@ def trailing_return(prices: SeriesOrFrame, lookback: int) -> SeriesOrFrame:
     return prices / prices.shift(lookback) - 1.0
 
 
+def normalize_to_base(prices: SeriesOrFrame, base: float = 100.0) -> SeriesOrFrame:
+    """Rescale prices so every series starts at ``base`` (for comparing on one chart).
+
+    Formula:
+        N_t = base * P_t / P_0
+
+    Raises:
+        ValueError: empty input, NaN or non-positive prices.
+    """
+    _check_prices(prices)
+    return prices / prices.iloc[0] * base
+
+
 # ---------------------------------------------------------------------------
 # Rolling statistics
 # ---------------------------------------------------------------------------
