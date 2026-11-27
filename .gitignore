@@ -16,3 +16,6 @@ results/
 .DS_Store
 .vscode/
 .idea/
+
+# Private project notes (kept locally, not published)
+CLAUDE.md
