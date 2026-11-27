@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+
+# Downloaded market data (re-downloadable, not committed)
+data/cache/
+
+# CLI outputs
+results/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,12 @@
+[project]
+name = "equity-stat-arb-backtesting-engine"
+version = "0.1.0"
+description = "Equity statistical arbitrage (pairs trading) and momentum backtesting engine"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+# Run tests from the project root so `import src...` and `import config...` work
+# without installing the project as a package.
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

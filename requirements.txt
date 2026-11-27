@@ -1,0 +1,9 @@
+# Minimum versions are the ones this project was developed and tested with.
+numpy>=2.5
+pandas>=3.1
+scipy>=1.18
+statsmodels>=0.15
+yfinance>=1.8
+streamlit>=1.67
+plotly>=7.2
+pytest>=9.2
