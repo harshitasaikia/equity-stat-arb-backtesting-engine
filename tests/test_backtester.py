@@ -294,6 +294,7 @@ def test_portfolio_splits_capital_equally_and_sums():
     s2 = backtest_pair(opens[["C", "D"]], closes[["C", "D"]], p2.position, 2.0, 50_000)
     pd.testing.assert_series_equal(port.value, s1.value + s2.value, check_names=False)
     assert port.initial_capital == 100_000
+    assert port.skipped_pairs == []
     assert set(port.trades["book"]) == {"A/B", "C/D"}
     assert list(port.positions.columns) == ["A/B:A", "A/B:B", "C/D:C", "C/D:D"]
 
@@ -305,6 +306,7 @@ def test_portfolio_skips_negative_beta_pair(caplog):
     with caplog.at_level(logging.WARNING):
         port = backtest_pairs_portfolio([good, bad], opens, closes, 100_000)
     assert "C/D" in caplog.text and "skipping" in caplog.text
+    assert port.skipped_pairs == [{"pair": "C/D", "beta": -0.5}]
     alone = backtest_pair(opens[["A", "B"]], closes[["A", "B"]], good.position, 1.0, 100_000)
     pd.testing.assert_series_equal(port.value, alone.value, check_names=False)  # all capital to the good pair
 

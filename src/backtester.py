@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -89,6 +89,8 @@ class BacktestResult:
     trades: one row per round trip (see _build_trades for columns).
     initial_capital: starting cash.
     label: name used in logs and tables.
+    skipped_pairs: pairs that were NOT traded because their hedge ratio
+        beta was <= 0, as {"pair": "A/B", "beta": value}. Reported in outputs.
     """
 
     daily: pd.DataFrame
@@ -96,6 +98,7 @@ class BacktestResult:
     trades: pd.DataFrame
     initial_capital: float
     label: str = ""
+    skipped_pairs: list[dict] = field(default_factory=list)
 
     @property
     def value(self) -> pd.Series:
@@ -446,11 +449,13 @@ def backtest_pairs_portfolio(
     if not pairs:
         raise ValueError("No pairs to backtest.")
     tradable = []
+    skipped = []
     for p in pairs:
         if p.beta > 0:
             tradable.append(p)
         else:
             logger.warning("%s: hedge ratio beta = %.4f <= 0; skipping this pair.", p.name, p.beta)
+            skipped.append({"pair": p.name, "beta": float(p.beta)})
     if not tradable:
         raise ValueError("No pair has a positive hedge ratio; nothing to backtest.")
 
@@ -464,7 +469,9 @@ def backtest_pairs_portfolio(
                 config, gross_exposure, p.events, label=p.name,
             )
         )
-    return combine_results(results, label="pairs portfolio")
+    combined = combine_results(results, label="pairs portfolio")
+    combined.skipped_pairs = skipped
+    return combined
 
 
 def backtest_sleeves(
