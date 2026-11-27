@@ -96,8 +96,9 @@ def _layout(fig: go.Figure, title: str, yaxis: str, height: int = 380) -> go.Fig
     fig.update_layout(
         template="plotly_dark", title=title, height=height, hovermode="x unified",
         paper_bgcolor=SURFACE, plot_bgcolor=SURFACE, yaxis_title=yaxis,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
-        margin=dict(l=60, r=20, t=70, b=40),
+        # Legend below the plot so it never collides with the title.
+        legend=dict(orientation="h", yanchor="top", y=-0.15, x=0),
+        margin=dict(l=60, r=90, t=50, b=90),
     )
     fig.update_xaxes(showgrid=False)
     fig.update_yaxes(gridcolor="#333333", zeroline=False)
@@ -121,8 +122,8 @@ def zscore_chart(z: pd.Series, events: pd.DataFrame, pairs_cfg: PairsConfig, tit
     levels = [
         (pairs_cfg.stop_z, f"stop +{pairs_cfg.stop_z:g}", "dot"),
         (pairs_cfg.entry_z, f"entry +{pairs_cfg.entry_z:g}", "dash"),
-        (pairs_cfg.exit_z, f"exit {pairs_cfg.exit_z:g}", "solid"),
-        (-pairs_cfg.exit_z, None, "solid"),
+        (pairs_cfg.exit_z, f"exit {pairs_cfg.exit_z:g}" if pairs_cfg.exit_z else "exit 0", "solid"),
+        *([(-pairs_cfg.exit_z, f"exit -{pairs_cfg.exit_z:g}", "solid")] if pairs_cfg.exit_z else []),
         (-pairs_cfg.entry_z, f"entry -{pairs_cfg.entry_z:g}", "dash"),
         (-pairs_cfg.stop_z, f"stop -{pairs_cfg.stop_z:g}", "dot"),
     ]
