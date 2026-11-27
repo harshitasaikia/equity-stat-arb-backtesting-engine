@@ -168,6 +168,7 @@ def run_pairs_strategy(
     alpha: float,
     beta: float,
     config: PairsConfig | None = None,
+    signal_start: str | pd.Timestamp | None = None,
 ) -> PairsStrategyResult:
     """Spread -> rolling z-score -> state machine, for one pair.
 
@@ -178,10 +179,21 @@ def run_pairs_strategy(
     Pass prices that start at least ``window`` days before the period you
     want to trade (e.g. include the end of the training period), so the
     z-score is warmed up by the first test day. That only uses PAST data.
+
+    signal_start: if given, the spread and z-score are computed on ALL the
+    prices passed in (so earlier days warm up the rolling window), but the
+    state machine starts FLAT on ``signal_start``, and every returned series
+    begins there. This stops a backtest window from inheriting a position
+    opened before the window began.
     """
     config = config or PairsConfig()
     spread = compute_spread(price_a, price_b, alpha, beta)
     z = rolling_zscore(spread, config.zscore_window).rename("zscore")
+    if signal_start is not None:
+        spread = spread.loc[pd.Timestamp(signal_start):]
+        z = z.loc[pd.Timestamp(signal_start):]
+        if z.empty:
+            raise ValueError(f"No data on or after signal_start={signal_start}.")
     signals = generate_pairs_signals(z, config)
     return PairsStrategyResult(spread=spread, zscore=z, position=signals.position, events=signals.events)
 
