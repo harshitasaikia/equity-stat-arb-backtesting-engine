@@ -28,12 +28,21 @@ Failures
 --------
 A failed or empty download raises ``DataDownloadError`` with a readable
 message. Nothing falls back to fake data.
+
+Invalid rows
+------------
+Real Yahoo data occasionally contains a row with a NaN or non-positive
+price. ``load_prices`` DROPS such rows by default (project decision), logging
+one warning per dropped row (ticker + date + bad value), and records them in
+``LoadedPrices.dropped_dates`` so the total can be reported. Prices are never
+filled in.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -44,6 +53,7 @@ from config.settings import CACHE_DIR, SAMPLE_DIR
 from src.data_validation import (
     DataValidationError,
     clean_price_frame,
+    clean_price_frame_with_report,
     validate_date_range,
     validate_tickers,
 )
@@ -61,6 +71,25 @@ Downloader = Callable[[str, pd.Timestamp, pd.Timestamp], pd.DataFrame]
 
 class DataDownloadError(RuntimeError):
     """Raised when market data cannot be downloaded."""
+
+
+@dataclass
+class LoadedPrices:
+    """Result of ``load_prices``.
+
+    Attributes:
+        frames: ticker -> cleaned price table (not yet aligned across tickers).
+        dropped_dates: ticker -> dates removed because of NaN/non-positive
+            prices. Every ticker loaded has an entry (possibly an empty list).
+    """
+
+    frames: dict[str, pd.DataFrame]
+    dropped_dates: dict[str, list[pd.Timestamp]] = field(default_factory=dict)
+
+    @property
+    def total_dropped(self) -> int:
+        """Total number of rows dropped for invalid prices, across all tickers."""
+        return sum(len(dates) for dates in self.dropped_dates.values())
 
 
 def resolve_end_date(end: str | pd.Timestamp | None, today: str | date | None = None) -> pd.Timestamp:
@@ -143,16 +172,16 @@ def load_prices(
     end: str | pd.Timestamp | None = None,
     cache_dir: Path = CACHE_DIR,
     use_cache: bool = True,
-    drop_bad_rows: bool = False,
+    drop_bad_rows: bool = True,
     downloader: Downloader = download_ticker,
     today: str | date | None = None,
-) -> dict[str, pd.DataFrame]:
+) -> LoadedPrices:
     """Load validated daily prices for one or more tickers.
 
     For each ticker: read the cache file if it exists (and ``use_cache``),
     otherwise download and write the cache. Then validate with
-    ``clean_price_frame``. Dates are NOT aligned across tickers here; call
-    ``data_validation.align_on_common_dates`` on the result.
+    ``clean_price_frame_with_report``. Dates are NOT aligned across tickers
+    here; call ``data_validation.align_on_common_dates`` on ``result.frames``.
 
     Args:
         tickers: one ticker or a list.
@@ -160,16 +189,18 @@ def load_prices(
         end: last date (inclusive); None = latest available (yesterday).
         cache_dir: where cache CSVs live.
         use_cache: False forces a fresh download (the cache is overwritten).
-        drop_bad_rows: passed to ``clean_price_frame``.
+        drop_bad_rows: True (default) drops rows with NaN/non-positive prices
+            and logs each one; False raises an error instead.
         downloader: function that fetches one ticker. Defaults to Yahoo; tests
             pass a fake function so they never need the internet.
         today: override "today" for resolving ``end=None`` (for tests).
 
     Returns:
-        dict ticker -> cleaned price table.
+        LoadedPrices with the cleaned tables and the dropped dates.
 
     Raises:
-        DataValidationError: bad tickers/dates or bad data.
+        DataValidationError: bad tickers/dates, or bad data (missing columns,
+            all rows invalid, or invalid rows with ``drop_bad_rows=False``).
         DataDownloadError: a download failed.
     """
     tickers = validate_tickers(tickers)
@@ -177,7 +208,7 @@ def load_prices(
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
-    frames: dict[str, pd.DataFrame] = {}
+    result = LoadedPrices(frames={})
     for ticker in tickers:
         path = cache_path(ticker, start_ts, end_ts, cache_dir)
         if use_cache and path.exists():
@@ -187,8 +218,12 @@ def load_prices(
             raw = downloader(ticker, start_ts, end_ts)
             raw.to_csv(path, index_label="Date")
             logger.info("%s: downloaded %d rows, cached to %s", ticker, len(raw), path.name)
-        frames[ticker] = clean_price_frame(raw, ticker, drop_bad_rows=drop_bad_rows)
-    return frames
+        frame, dropped = clean_price_frame_with_report(raw, ticker, drop_bad_rows=drop_bad_rows)
+        result.frames[ticker] = frame
+        result.dropped_dates[ticker] = dropped
+    if result.total_dropped:
+        logger.warning("Dropped %d row(s) with invalid prices across all tickers.", result.total_dropped)
+    return result
 
 
 def list_sample_tickers(sample_dir: Path = SAMPLE_DIR) -> list[str]:

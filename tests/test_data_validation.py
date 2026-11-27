@@ -10,6 +10,7 @@ from src.data_validation import (
     DataValidationError,
     align_on_common_dates,
     clean_price_frame,
+    clean_price_frame_with_report,
     find_bad_prices,
     price_panel,
     validate_date_range,
@@ -137,7 +138,19 @@ def test_drop_bad_rows_drops_and_never_fills(good_frame, caplog):
     assert not out.isna().any().any()
     # remaining values untouched
     pd.testing.assert_frame_equal(out, good_frame.drop(pd.Timestamp("2020-01-06")).rename_axis("Date"))
-    assert "Dropping" in caplog.text
+    assert "X: dropped row 2020-01-06 (invalid price: Close=nan)" in caplog.text
+
+
+def test_with_report_returns_dropped_dates(good_frame):
+    bad = good_frame.copy()
+    bad.loc["2020-01-03", "Open"] = 0.0
+    bad.loc["2020-01-07", "Close"] = np.nan
+    out, dropped = clean_price_frame_with_report(bad, "X", drop_bad_rows=True)
+    assert dropped == [pd.Timestamp("2020-01-03"), pd.Timestamp("2020-01-07")]
+    assert len(out) == 2
+
+    _, none_dropped = clean_price_frame_with_report(good_frame, "X")
+    assert none_dropped == []
 
 
 def test_drop_bad_rows_all_bad_raises(good_frame):

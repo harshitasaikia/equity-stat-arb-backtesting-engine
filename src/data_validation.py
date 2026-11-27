@@ -109,6 +109,21 @@ def clean_price_frame(
     required_columns: Sequence[str] = REQUIRED_PRICE_COLUMNS,
     drop_bad_rows: bool = False,
 ) -> pd.DataFrame:
+    """Validate and clean one ticker's price table; return only the table.
+
+    Same as ``clean_price_frame_with_report`` but without the list of
+    dropped dates. See that function for the full description.
+    """
+    cleaned, _ = clean_price_frame_with_report(df, name, required_columns, drop_bad_rows)
+    return cleaned
+
+
+def clean_price_frame_with_report(
+    df: pd.DataFrame,
+    name: str,
+    required_columns: Sequence[str] = REQUIRED_PRICE_COLUMNS,
+    drop_bad_rows: bool = False,
+) -> tuple[pd.DataFrame, list[pd.Timestamp]]:
     """Validate and clean one ticker's price table.
 
     Steps, in order:
@@ -116,8 +131,8 @@ def clean_price_frame(
         2. make the index a timezone-naive DatetimeIndex named "Date"
         3. sort chronologically
         4. drop duplicate dates (keep first), with a warning
-        5. detect NaN / non-positive prices: raise, or drop with a warning
-           if ``drop_bad_rows=True``
+        5. detect NaN / non-positive prices: raise, or (if
+           ``drop_bad_rows=True``) drop them, logging each dropped date
 
     Args:
         df: price table indexed by date (columns like Open, High, Low, Close).
@@ -127,7 +142,8 @@ def clean_price_frame(
             of raising. Dropping is logged; values are never filled in.
 
     Returns:
-        A cleaned copy. The input is not modified.
+        (cleaned copy, dates dropped for invalid prices). The list is empty
+        when nothing was dropped. The input is not modified.
 
     Raises:
         DataValidationError: on empty input, missing or non-numeric columns,
@@ -177,19 +193,49 @@ def clean_price_frame(
 
     # 5. NaN / non-positive prices
     bad = find_bad_prices(out, required_columns)
+    dropped_dates: list[pd.Timestamp] = []
     if bad.any():
-        message = (
-            f"{name}: {int(bad.sum())} row(s) with NaN or non-positive prices in "
-            f"{list(required_columns)} on: {_format_dates(out.index[bad])}"
-        )
         if not drop_bad_rows:
-            raise DataValidationError(message + ". Prices are never filled in automatically.")
-        logger.warning("%s. Dropping these rows (not filling them).", message)
-        out = out[~bad]
-        if out.empty:
-            raise DataValidationError(f"{name}: no valid rows left after dropping bad prices.")
+            raise DataValidationError(
+                f"{name}: {int(bad.sum())} row(s) with NaN or non-positive prices in "
+                f"{list(required_columns)} on: {_format_dates(out.index[bad])}. "
+                "Prices are never filled in automatically."
+            )
+        out, dropped_dates = drop_bad_price_rows(out, name, required_columns)
 
-    return out
+    return out, dropped_dates
+
+
+def drop_bad_price_rows(
+    df: pd.DataFrame, name: str, columns: Sequence[str] = REQUIRED_PRICE_COLUMNS
+) -> tuple[pd.DataFrame, list[pd.Timestamp]]:
+    """Remove rows with NaN or non-positive prices, logging EACH dropped row.
+
+    One warning line per dropped row, naming the ticker, the date and the
+    offending values, e.g.::
+
+        KO: dropped row 2020-03-10 (invalid price: Open=nan)
+
+    Rows are removed, never filled in.
+
+    Returns:
+        (cleaned copy, list of dropped dates)
+
+    Raises:
+        DataValidationError: if every row is bad.
+    """
+    bad = find_bad_prices(df, columns)
+    dropped_dates = list(df.index[bad])
+    for day in dropped_dates:
+        row = df.loc[day, list(columns)]
+        problems = ", ".join(f"{col}={row[col]}" for col in columns if pd.isna(row[col]) or row[col] <= 0)
+        logger.warning("%s: dropped row %s (invalid price: %s)", name, f"{day:%Y-%m-%d}", problems)
+    out = df[~bad]
+    if out.empty:
+        raise DataValidationError(f"{name}: no valid rows left after dropping bad prices.")
+    if dropped_dates:
+        logger.warning("%s: dropped %d row(s) with invalid prices in total.", name, len(dropped_dates))
+    return out, dropped_dates
 
 
 def align_on_common_dates(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:

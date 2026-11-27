@@ -1,5 +1,8 @@
 """Tests for src/data_loader.py. No test touches the internet."""
 
+import logging
+
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -61,7 +64,9 @@ def test_load_prices_downloads_then_uses_cache(tmp_path):
     second = load_prices(["KO", "PEP"], "2020-01-01", "2020-03-31", cache_dir=tmp_path, downloader=downloader)
     assert len(downloader.calls) == 2  # no new downloads
     for t in ("KO", "PEP"):
-        pd.testing.assert_frame_equal(first[t], second[t], check_freq=False)
+        pd.testing.assert_frame_equal(first.frames[t], second.frames[t], check_freq=False)
+    assert first.total_dropped == 0
+    assert first.dropped_dates == {"KO": [], "PEP": []}
 
 
 def test_use_cache_false_forces_download(tmp_path):
@@ -72,8 +77,8 @@ def test_use_cache_false_forces_download(tmp_path):
 
 
 def test_single_ticker_string_supported(tmp_path):
-    frames = load_prices("ko", "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=CountingDownloader())
-    assert list(frames) == ["KO"]
+    loaded = load_prices("ko", "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=CountingDownloader())
+    assert list(loaded.frames) == ["KO"]
 
 
 def test_end_none_resolves_to_yesterday_in_request(tmp_path):
@@ -89,14 +94,51 @@ def test_load_prices_validates_inputs(tmp_path):
         load_prices("KO", "2020-12-31", "2020-01-01", cache_dir=tmp_path, downloader=CountingDownloader())
 
 
-def test_downloaded_bad_data_is_rejected(tmp_path):
-    def nan_downloader(ticker, start, end):
-        df = fake_prices(start, end)
-        df.iloc[3, 1] = float("nan")
-        return df
+def bad_row_downloader(ticker, start, end):
+    """Fake data with invalid prices: KO has 2 bad rows, PEP has 1."""
+    df = fake_prices(start, end)
+    if ticker == "KO":
+        df.iloc[3, df.columns.get_loc("Close")] = np.nan   # 2020-01-06
+        df.iloc[5, df.columns.get_loc("Open")] = -1.0      # 2020-01-08
+    else:
+        df.iloc[7, df.columns.get_loc("Open")] = 0.0       # 2020-01-10
+    return df
 
+
+def test_invalid_rows_dropped_by_default_and_counted(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        loaded = load_prices(
+            ["KO", "PEP"], "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=bad_row_downloader
+        )
+    assert loaded.dropped_dates["KO"] == [pd.Timestamp("2020-01-06"), pd.Timestamp("2020-01-08")]
+    assert loaded.dropped_dates["PEP"] == [pd.Timestamp("2020-01-10")]
+    assert loaded.total_dropped == 3
+
+    ko = loaded.frames["KO"]
+    assert pd.Timestamp("2020-01-06") not in ko.index
+    assert len(ko) == len(fake_prices("2020-01-01", "2020-01-31")) - 2
+    assert not ko.isna().any().any()  # dropped, not filled
+
+    # One log line per dropped row, naming ticker and date
+    assert "KO: dropped row 2020-01-06 (invalid price: Close=nan)" in caplog.text
+    assert "KO: dropped row 2020-01-08 (invalid price: Open=-1.0)" in caplog.text
+    assert "PEP: dropped row 2020-01-10 (invalid price: Open=0.0)" in caplog.text
+    assert "Dropped 3 row(s) with invalid prices across all tickers" in caplog.text
+
+
+def test_invalid_rows_raise_when_dropping_disabled(tmp_path):
     with pytest.raises(DataValidationError, match="NaN"):
-        load_prices("KO", "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=nan_downloader)
+        load_prices(
+            "KO", "2020-01-01", "2020-01-31", cache_dir=tmp_path,
+            downloader=bad_row_downloader, drop_bad_rows=False,
+        )
+
+
+def test_invalid_rows_in_cached_file_are_also_dropped(tmp_path):
+    """Validation runs on cache reads too, not just fresh downloads."""
+    load_prices("KO", "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=bad_row_downloader)
+    loaded = load_prices("KO", "2020-01-01", "2020-01-31", cache_dir=tmp_path, downloader=CountingDownloader())
+    assert loaded.total_dropped == 2
 
 
 def test_failed_download_raises_clear_error_and_writes_no_cache(tmp_path):
